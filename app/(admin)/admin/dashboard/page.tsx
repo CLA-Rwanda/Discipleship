@@ -13,6 +13,7 @@ import { SlotBadge } from "@/components/ui/Badge";
 import { createClient } from "@/lib/supabase";
 import { downloadXLSX } from "@/lib/xlsx-export";
 import { bulkDeleteMembers } from "@/actions/admin";
+import { getAllAttendanceMemberIds } from "@/actions/attendance";
 
 interface DashboardStats {
   totalMembers: number;
@@ -152,7 +153,7 @@ export default function DashboardPage() {
         { data: classes },
         { data: slotRaw },
         attendanceRaw,
-        { data: membersWithAttendance },
+        membersWithAttendance,
         { data: settingsRaw },
         { data: allMembersRaw },
       ] = await Promise.all([
@@ -161,7 +162,7 @@ export default function DashboardPage() {
         supabase.from("classes").select("id, name, slot, members(count), facilitators(full_name)").eq("is_active", true).order("name"),
         supabase.from("members").select("preferred_slot"),
         getAllAttendanceForChart(supabase),
-        supabase.from("attendance").select("member_id").not("member_id", "is", null),
+        getAllAttendanceMemberIds(),
         supabase.from("app_settings").select("key,value"),
         supabase.from("members").select("id, first_name, last_name, other_name, phone, email, preferred_slot, registered_at, classes(name)"),
       ]);
@@ -192,7 +193,7 @@ export default function DashboardPage() {
         id: c.id, name: c.name, slot: c.slot, facilitator_name: c.facilitators?.full_name ?? null,
       })));
 
-      const attendedIds = new Set((membersWithAttendance ?? []).map((r: any) => r.member_id).filter(Boolean));
+      const attendedIds = new Set(membersWithAttendance);
       setNeverAttendedMembers(
         (allMembersRaw ?? [])
           .filter((m: any) => !attendedIds.has(m.id))

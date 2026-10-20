@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { createClient } from "@/lib/supabase";
 import { deleteMember, updateMember, addMember } from "@/actions/admin";
+import { getAllAttendanceMemberIds } from "@/actions/attendance";
 import {
   getPendingMembers,
   updatePendingStatus,
@@ -81,9 +82,9 @@ export default function MembersPage() {
   // ── Load members ──────────────────────────────────────────
   const loadMembers = useCallback(async () => {
     const supabase = createClient();
-    const [{ data: memberData }, { data: attData }, { data: settingsData }] = await Promise.all([
+    const [{ data: memberData }, attendanceMemberIds, { data: settingsData }] = await Promise.all([
       supabase.from("members").select("*, classes(name, facilitators(full_name))").order("registered_at", { ascending: false }),
-      supabase.from("attendance").select("member_id").not("member_id", "is", null),
+      getAllAttendanceMemberIds(),
       supabase.from("app_settings").select("key, value"),
     ]);
     const settingsMap: Record<string, string> = {};
@@ -93,8 +94,8 @@ export default function MembersPage() {
     setGradThreshold(Math.ceil((totalSessions * thresholdPct) / 100));
 
     const countById: Record<string, number> = {};
-    for (const r of attData ?? []) {
-      if (r.member_id) countById[r.member_id] = (countById[r.member_id] ?? 0) + 1;
+    for (const memberId of attendanceMemberIds) {
+      countById[memberId] = (countById[memberId] ?? 0) + 1;
     }
     setMembers((memberData ?? []).map((m: any) => ({
       ...m,

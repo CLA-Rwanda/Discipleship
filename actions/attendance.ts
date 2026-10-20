@@ -48,6 +48,34 @@ export async function getAllAttendanceForAdmin(): Promise<AdminAttendanceRow[]> 
   }));
 }
 
+/**
+ * Returns every member ID that has at least one attendance record.
+ * Supabase's default response limit is 1,000 rows, so this must be paged or
+ * members whose records fall after that limit are incorrectly marked as
+ * never having attended.
+ */
+export async function getAllAttendanceMemberIds(): Promise<string[]> {
+  const admin = createAdminClient();
+  const PAGE = 1000;
+  const ids: string[] = [];
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await admin
+      .from("attendance")
+      .select("member_id")
+      .not("member_id", "is", null)
+      .range(from, from + PAGE - 1);
+
+    if (error || !data || data.length === 0) break;
+    ids.push(...data.map((row: { member_id: string }) => row.member_id));
+    if (data.length < PAGE) break;
+    from += PAGE;
+  }
+
+  return ids;
+}
+
 export interface ClassForAttendance {
   id: string;
   name: string;
