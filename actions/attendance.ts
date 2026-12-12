@@ -3,6 +3,7 @@
 import { createAdminClient } from "@/lib/supabase-admin";
 import { isFormLocked } from "@/actions/time-lock";
 import { snapToSunday } from "@/lib/dates";
+import { isConnectivityError } from "@/lib/connectivity";
 
 export interface AdminAttendanceRow {
   id: string;
@@ -118,6 +119,67 @@ export type AttendanceSubmitResult =
   | { needsOtherName: true }
   | { alreadyMarked: true; slot: string; class_name: string; attended_at: string };
 
+/**
+ * Shared member lookup used by every check-in flow (regular Sunday
+ * attendance, and the separate missions check-in): exact case-insensitive
+ * match on first+last name, disambiguated via `other_name` on collision,
+ * falling back to a reversed-name-order suggestion. Table-specific recording
+ * (which table to insert into, what same-period guard to apply) stays in
+ * each flow's own caller.
+ */
+export type MemberMatch = {
+  id: string;
+  class_id: string;
+  other_name?: string | null;
+  classes: { name: string; slot: string };
+};
+
+export type MemberLookupResult =
+  | { status: "found"; member: MemberMatch }
+  | { status: "ambiguous" }
+  | { status: "reversed"; suggestion: string }
+  | { status: "not_found" };
+
+export async function findMemberByName(
+  admin: ReturnType<typeof createAdminClient>,
+  fn: string,
+  ln: string,
+  on: string
+): Promise<MemberLookupResult> {
+  const { data: exact } = await admin
+    .from("members")
+    .select("id, class_id, other_name, classes(name, slot)")
+    .ilike("first_name", fn)
+    .ilike("last_name", ln);
+
+  const matches = (exact ?? []) as any[];
+
+  if (matches.length > 1) {
+    if (!on) return { status: "ambiguous" };
+    const disambiguated = matches.filter(
+      (m) => (m.other_name ?? "").trim().toLowerCase() === on.toLowerCase()
+    );
+    if (disambiguated.length === 1) return { status: "found", member: disambiguated[0] };
+    return { status: "ambiguous" };
+  }
+
+  if (matches.length === 1) return { status: "found", member: matches[0] };
+
+  const { data: reversed } = await admin
+    .from("members")
+    .select("id, first_name, last_name")
+    .ilike("first_name", ln)
+    .ilike("last_name", fn)
+    .limit(1);
+
+  if (reversed && reversed.length > 0) {
+    const m = reversed[0] as any;
+    return { status: "reversed", suggestion: `${m.first_name} ${m.last_name}` };
+  }
+
+  return { status: "not_found" };
+}
+
 async function recordAttendance(
   admin: ReturnType<typeof createAdminClient>,
   member: { id: string; class_id: string; other_name?: string | null; classes: { name: string; slot: string } },
@@ -179,66 +241,20 @@ async function logAttendanceInternal(formData: {
   const ln = formData.last_name.trim();
   const on = (formData.other_name ?? "").trim();
 
-  // Exact case-insensitive match on first + last name
-  const { data: exact } = await admin
-    .from("members")
-    .select("id, class_id, other_name, classes(name, slot)")
-    .ilike("first_name", fn)
-    .ilike("last_name", ln);
+  const match = await findMemberByName(admin, fn, ln, on);
 
-  const matches = (exact ?? []) as any[];
-
-  if (matches.length > 1) {
-    // Multiple people share this exact name — disambiguate using the middle
-    // name/nickname captured at registration.
-    if (!on) {
-      return { needsOtherName: true };
-    }
-    const disambiguated = matches.filter(
-      (m) => (m.other_name ?? "").trim().toLowerCase() === on.toLowerCase()
-    );
-    if (disambiguated.length === 1) {
-      return recordAttendance(admin, disambiguated[0], fn, ln);
-    }
-    return {
-      success: false,
-      error: "We couldn't match that middle name to anyone registered under this name. Please see your facilitator to record your attendance.",
-    };
+  switch (match.status) {
+    case "ambiguous":
+      return on
+        ? { success: false, error: "We couldn't match that middle name to anyone registered under this name. Please see your facilitator to record your attendance." }
+        : { needsOtherName: true };
+    case "reversed":
+      return { needsSuggestion: true, suggestion: match.suggestion, matchType: "reversed" };
+    case "not_found":
+      return { success: false, error: "Your name was not found. Make sure you are registered and enter your name exactly as you registered." };
+    case "found":
+      return recordAttendance(admin, match.member, fn, ln);
   }
-
-  if (matches.length === 1) {
-    return recordAttendance(admin, matches[0], fn, ln);
-  }
-
-  // Try reversed name order
-  const { data: reversed } = await admin
-    .from("members")
-    .select("id, first_name, last_name")
-    .ilike("first_name", ln)
-    .ilike("last_name", fn)
-    .limit(1);
-
-  if (reversed && reversed.length > 0) {
-    const m = reversed[0] as any;
-    return {
-      needsSuggestion: true,
-      suggestion: `${m.first_name} ${m.last_name}`,
-      matchType: "reversed",
-    };
-  }
-
-  return {
-    success: false,
-    error: "Your name was not found. Make sure you are registered and enter your name exactly as you registered.",
-  };
-}
-
-function isConnectivityError(error: unknown): boolean {
-  const value = error as { name?: string; message?: string; status?: number } | null;
-  if (!value) return false;
-  if (typeof value.status === "number") return false;
-  const text = `${value.name ?? ""} ${value.message ?? ""}`.toLowerCase();
-  return value.name === "TypeError" || /network|fetch|timed out|timeout|offline|aborted|connection/.test(text);
 }
 
 /** Public attendance entry point. Convert transient server/database failures
