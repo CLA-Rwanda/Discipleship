@@ -1,29 +1,39 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { Download, Search, Target, CheckCircle2, Clock } from "lucide-react";
+import { Download, Search, CheckCircle2, Clock, Plane } from "lucide-react";
 import { getMissionsData, type MissionReadyMember, type MissionNotReadyMember } from "@/actions/missions";
+import { getAllMissionAttendance, type MissionAttendanceRow } from "@/actions/mission-attendance";
+import { downloadXLSX } from "@/lib/xlsx-export";
+import { CopyLinkButton } from "@/components/ui/CopyLinkButton";
 
-type Tab = "ready" | "notReady";
+type Tab = "ready" | "notReady" | "checkins";
 
 export default function MissionsPage() {
   const [tab, setTab] = useState<Tab>("ready");
   const [ready, setReady] = useState<MissionReadyMember[]>([]);
   const [notReady, setNotReady] = useState<MissionNotReadyMember[]>([]);
+  const [checkins, setCheckins] = useState<MissionAttendanceRow[]>([]);
   const [threshold, setThreshold] = useState(0);
   const [settings, setSettings] = useState({ total_sessions: 0, attendance_threshold_pct: 0 });
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
 
   useEffect(() => {
-    getMissionsData().then((data) => {
+    Promise.all([getMissionsData(), getAllMissionAttendance()]).then(([data, checkinRows]) => {
       setReady(data.ready);
       setNotReady(data.notReady);
       setThreshold(data.threshold);
       setSettings(data.settings);
+      setCheckins(checkinRows);
       setLoading(false);
     });
   }, []);
+
+  const filteredCheckins = useMemo(() => {
+    const q = search.toLowerCase();
+    return q === "" ? checkins : checkins.filter((c) => c.member_name.toLowerCase().includes(q));
+  }, [checkins, search]);
 
   const filteredNotReady = useMemo(() => {
     const q = search.toLowerCase();
@@ -47,6 +57,18 @@ export default function MissionsPage() {
     window.open(`/admin/missions/export?type=${type}`, "_blank");
   }
 
+  function downloadCheckinsCSV() {
+    downloadXLSX([
+      ["Name", "Phone", "Class", "Checked In At"],
+      ...filteredCheckins.map((c) => [
+        c.member_name,
+        c.phone ?? "",
+        c.class_name ?? "",
+        new Date(c.attended_at).toLocaleString("en-GB"),
+      ]),
+    ], "cla-mission-checkins.xlsx");
+  }
+
   const btnStyle = (active: boolean) => ({
     fontFamily: "Barlow Condensed, sans-serif",
     background: active ? "linear-gradient(135deg,#E89A10,#F8BA18)" : "transparent",
@@ -65,14 +87,17 @@ export default function MissionsPage() {
             Threshold: {threshold} of {settings.total_sessions} sessions ({settings.attendance_threshold_pct}%)
           </p>
         </div>
-        <button
-          onClick={() => downloadCSV(tab === "ready" ? "ready" : "notready")}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all"
-          style={{ fontFamily: "Barlow Condensed, sans-serif", background: "rgba(228,148,12,0.1)", color: "var(--cla-amber)", border: "1px solid rgba(228,148,12,0.2)" }}
-        >
-          <Download size={14} />
-          Export CSV
-        </button>
+        <div className="flex gap-2 flex-wrap">
+          <CopyLinkButton path="/missions-attendance" label="Copy Check-In Link" />
+          <button
+            onClick={() => (tab === "checkins" ? downloadCheckinsCSV() : downloadCSV(tab === "ready" ? "ready" : "notready"))}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all"
+            style={{ fontFamily: "Barlow Condensed, sans-serif", background: "rgba(228,148,12,0.1)", color: "var(--cla-amber)", border: "1px solid rgba(228,148,12,0.2)" }}
+          >
+            <Download size={14} />
+            Export CSV
+          </button>
+        </div>
       </div>
 
       {/* Summary chips */}
@@ -96,6 +121,9 @@ export default function MissionsPage() {
         </button>
         <button onClick={() => { setTab("notReady"); setSearch(""); }} className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all" style={btnStyle(tab === "notReady")}>
           <Clock size={15} /> Not Ready
+        </button>
+        <button onClick={() => { setTab("checkins"); setSearch(""); }} className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all" style={btnStyle(tab === "checkins")}>
+          <Plane size={15} /> Mission Check-Ins
         </button>
       </div>
 
@@ -238,6 +266,58 @@ export default function MissionsPage() {
                 <p className="text-xs px-1" style={{ color: "rgba(248,240,230,0.3)" }}>
                   {filteredNotReady.length} member{filteredNotReady.length !== 1 ? "s" : ""} still preparing · sorted by sessions (highest first)
                 </p>
+              )}
+            </div>
+          )}
+
+          {/* ══ MISSION CHECK-INS TAB ════════════════════════════════════ */}
+          {tab === "checkins" && (
+            <div className="rounded-xl overflow-hidden" style={{ background: "var(--cla-bg-card)", border: "1px solid rgba(228,148,12,0.15)" }}>
+              <div className="px-4 py-3 text-sm" style={{ borderBottom: "1px solid rgba(228,148,12,0.1)", color: "rgba(248,240,230,0.5)" }}>
+                Recorded through the separate missions check-in form — used only when members actually travel for the mission at the end of the cohort. Has no effect on the Ready / Not Ready readiness above.
+              </div>
+              <div className="overflow-x-auto">
+                <table className="cla-table" style={{ minWidth: "600px" }}>
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Name</th>
+                      <th>Phone</th>
+                      <th>Class</th>
+                      <th>Checked In At</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredCheckins.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="text-center py-12" style={{ color: "rgba(248,240,230,0.35)" }}>
+                          {checkins.length === 0 ? "No mission check-ins recorded yet." : "No results match your search."}
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredCheckins.map((c, idx) => (
+                        <tr key={c.id}>
+                          <td className="text-sm" style={{ color: "rgba(248,240,230,0.35)" }}>{idx + 1}</td>
+                          <td className="font-semibold">{c.member_name}</td>
+                          <td style={{ color: "rgba(248,240,230,0.7)" }}>
+                            {c.phone ?? <span style={{ color: "rgba(248,240,230,0.25)" }}>—</span>}
+                          </td>
+                          <td style={{ color: "rgba(248,240,230,0.6)" }}>
+                            {c.class_name ?? <span style={{ color: "rgba(248,240,230,0.25)" }}>—</span>}
+                          </td>
+                          <td className="text-sm" style={{ color: "rgba(248,240,230,0.5)" }}>
+                            {new Date(c.attended_at).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              {filteredCheckins.length > 0 && (
+                <div className="px-4 py-3 text-xs" style={{ borderTop: "1px solid rgba(255,255,255,0.05)", color: "rgba(248,240,230,0.4)" }}>
+                  {filteredCheckins.length} mission check-in{filteredCheckins.length !== 1 ? "s" : ""}
+                </div>
               )}
             </div>
           )}

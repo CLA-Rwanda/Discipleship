@@ -1,10 +1,50 @@
 "use server";
 
 import { createAdminClient } from "@/lib/supabase-admin";
+import { createServerSupabaseClient } from "@/lib/supabase-server";
 import { isFormLocked } from "@/actions/time-lock";
 import { snapToSunday } from "@/lib/dates";
 import { findMemberByName } from "@/actions/attendance";
 import { isConnectivityError } from "@/lib/connectivity";
+
+async function assertAdmin() {
+  const supabase = createServerSupabaseClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error("Unauthorized");
+  return user;
+}
+
+export interface MissionAttendanceRow {
+  id: string;
+  member_id: string | null;
+  member_name: string;
+  attended_at: string;
+  phone: string | null;
+  class_name: string | null;
+}
+
+/** Admin-facing log of who has checked in through the separate missions
+ * check-in flow — the roster for the end-of-cohort mission trip, distinct
+ * from regular Sunday-class attendance. */
+export async function getAllMissionAttendance(): Promise<MissionAttendanceRow[]> {
+  await assertAdmin();
+  const admin = createAdminClient();
+  const { data, error } = await admin
+    .from("mission_attendance")
+    .select("id, member_id, member_name, attended_at, members(phone, classes(name))")
+    .order("attended_at", { ascending: false });
+
+  if (error || !data) return [];
+
+  return data.map((r: any) => ({
+    id:          r.id,
+    member_id:   r.member_id ?? null,
+    member_name: r.member_name,
+    attended_at: r.attended_at,
+    phone:       r.members?.phone ?? null,
+    class_name:  r.members?.classes?.name ?? null,
+  }));
+}
 
 // Mirrors AttendanceSubmitResult from actions/attendance.ts, minus the
 // class/slot fields — mission attendance isn't tied to a Sunday-class slot.

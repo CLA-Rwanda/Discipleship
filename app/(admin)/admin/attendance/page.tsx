@@ -15,6 +15,7 @@ import { getAllAttendanceForAdmin } from "@/actions/attendance";
 import { createClient } from "@/lib/supabase";
 import { downloadXLSX } from "@/lib/xlsx-export";
 import { snapToSunday } from "@/lib/dates";
+import { CopyLinkButton } from "@/components/ui/CopyLinkButton";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -479,18 +480,21 @@ export default function AttendancePage() {
             {rows.length} total records · {progress.length} unique attendees
           </p>
         </div>
-        <button
-          onClick={() => {
-            if (tab === "log") exportLogCSV(filteredLog);
-            else if (tab === "progress") exportProgressCSV(filteredProgress, threshold);
-            else exportSnapshotCSV(snapshotStats.classes, classRoster, rows, availableDates, selectedDate);
-          }}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all"
-          style={{ fontFamily: "Barlow Condensed, sans-serif", background: "rgba(228,148,12,0.1)", color: "var(--cla-amber)", border: "1px solid rgba(228,148,12,0.2)" }}
-        >
-          <Download size={14} />
-          Export CSV
-        </button>
+        <div className="flex gap-2 flex-wrap">
+          <CopyLinkButton path="/attendance" label="Copy Check-In Link" />
+          <button
+            onClick={() => {
+              if (tab === "log") exportLogCSV(filteredLog);
+              else if (tab === "progress") exportProgressCSV(filteredProgress, threshold);
+              else exportSnapshotCSV(snapshotStats.classes, classRoster, rows, availableDates, selectedDate);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all"
+            style={{ fontFamily: "Barlow Condensed, sans-serif", background: "rgba(228,148,12,0.1)", color: "var(--cla-amber)", border: "1px solid rgba(228,148,12,0.2)" }}
+          >
+            <Download size={14} />
+            Export CSV
+          </button>
+        </div>
       </div>
 
       {/* Tabs */}

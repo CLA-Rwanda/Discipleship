@@ -45,15 +45,16 @@ export async function getMissionsData(): Promise<MissionsData> {
   const settings = await getAppSettings();
   const threshold = calcThreshold(settings);
 
-  // Readiness is driven by the separate missions check-in flow
-  // (mission_attendance), not the regular Sunday-class attendance table —
-  // the two are tracked independently so neither distorts the other.
+  // Readiness is still driven by regular Sunday-class attendance (the same
+  // threshold as graduation). mission_attendance is a separate, later check-in
+  // — only used once someone actually travels for the mission at the end of
+  // the cohort — and never feeds this calculation.
   const [{ data: members }, { data: attendanceCounts }] = await Promise.all([
     admin
       .from("members")
       .select("id, first_name, last_name, phone, email, class_id, classes(name, slot)"),
     admin
-      .from("mission_attendance")
+      .from("attendance")
       .select("member_id")
       .not("member_id", "is", null),
   ]);
