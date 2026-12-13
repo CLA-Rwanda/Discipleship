@@ -3,6 +3,7 @@
 import { createAdminClient } from "@/lib/supabase-admin";
 import { createServerSupabaseClient } from "@/lib/supabase-server";
 import { getAppSettings, calcThreshold } from "@/lib/settings";
+import { getAllAttendanceMemberIds } from "@/actions/attendance";
 
 export interface MissionReadyMember {
   id: string;
@@ -49,19 +50,16 @@ export async function getMissionsData(): Promise<MissionsData> {
   // threshold as graduation). mission_attendance is a separate, later check-in
   // — only used once someone actually travels for the mission at the end of
   // the cohort — and never feeds this calculation.
-  const [{ data: members }, { data: attendanceCounts }] = await Promise.all([
+  const [{ data: members }, attendanceMemberIds] = await Promise.all([
     admin
       .from("members")
       .select("id, first_name, last_name, phone, email, class_id, classes(name, slot)"),
-    admin
-      .from("attendance")
-      .select("member_id")
-      .not("member_id", "is", null),
+    getAllAttendanceMemberIds(),
   ]);
 
   const countById: Record<string, number> = {};
-  for (const r of attendanceCounts ?? []) {
-    if (r.member_id) countById[r.member_id] = (countById[r.member_id] ?? 0) + 1;
+  for (const memberId of attendanceMemberIds) {
+    countById[memberId] = (countById[memberId] ?? 0) + 1;
   }
 
   const ready: MissionReadyMember[] = [];
