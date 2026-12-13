@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { Users, BookOpen, ClipboardList, AlertTriangle, CheckCircle2, ChevronDown, Search, Download, Trash2, Trophy, TrendingDown } from "lucide-react";
+import { Users, BookOpen, ClipboardList, AlertTriangle, CheckCircle2, ChevronDown, Search, Download, Trash2, Trophy, TrendingDown, Link2, UserPlus, CalendarCheck, Plane } from "lucide-react";
 import {
   LineChart, Line, BarChart, Bar, PieChart, Pie, Cell,
   XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend,
@@ -10,10 +10,18 @@ import {
 import { StatCard } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
 import { SlotBadge } from "@/components/ui/Badge";
+import { CopyLinkButton } from "@/components/ui/CopyLinkButton";
 import { createClient } from "@/lib/supabase";
 import { downloadXLSX } from "@/lib/xlsx-export";
 import { bulkDeleteMembers } from "@/actions/admin";
 import { getAllAttendanceMemberIds } from "@/actions/attendance";
+
+const PUBLIC_LINKS = [
+  { path: "/register",            label: "Registration Form", description: "New members sign up and get assigned a class",        icon: UserPlus },
+  { path: "/attendance",          label: "Attendance Check-In", description: "Weekly Sunday service check-in",                     icon: CalendarCheck },
+  { path: "/missions-attendance", label: "Missions Check-In",   description: "One-time check-in for the end-of-cohort mission trip", icon: Plane },
+  { path: "/resources",           label: "Resources",           description: "Public library of class materials",                  icon: BookOpen },
+] as const;
 
 interface DashboardStats {
   totalMembers: number;
@@ -135,6 +143,7 @@ export default function DashboardPage() {
   const [selectedSunday, setSelectedSunday] = useState("");
   const [neverAttendedMembers, setNeverAttendedMembers] = useState<NeverAttendedMember[]>([]);
   const [neverAttendedOpen, setNeverAttendedOpen] = useState(false);
+  const [linksOpen, setLinksOpen] = useState(false);
   const [neverAttendedSearch, setNeverAttendedSearch] = useState("");
   const [selectedIds, setSelectedIds]   = useState<Set<string>>(new Set());
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
@@ -339,9 +348,18 @@ export default function DashboardPage() {
 
   return (
     <div className="flex flex-col gap-6 animate-fade-in">
-      <div>
-        <h1 className="text-3xl font-extrabold" style={{ fontFamily: "Barlow Condensed, sans-serif" }}>Dashboard</h1>
-        <p className="text-sm mt-0.5" style={{ color: "rgba(248,240,230,0.5)" }}>Overview of all discipleship activity</p>
+      <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div>
+          <h1 className="text-3xl font-extrabold" style={{ fontFamily: "Barlow Condensed, sans-serif" }}>Dashboard</h1>
+          <p className="text-sm mt-0.5" style={{ color: "rgba(248,240,230,0.5)" }}>Overview of all discipleship activity</p>
+        </div>
+        <button
+          onClick={() => setLinksOpen(true)}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg font-bold text-sm transition-all shrink-0"
+          style={{ fontFamily: "Barlow Condensed, sans-serif", background: "rgba(91,45,142,0.12)", color: "#b47fea", border: "1px solid rgba(91,45,142,0.3)" }}
+        >
+          <Link2 size={15} /> Links
+        </button>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -486,6 +504,27 @@ export default function DashboardPage() {
           </BarChart>
         </ResponsiveContainer>
       </div>
+
+      {/* Links Modal */}
+      <Modal open={linksOpen} onClose={() => setLinksOpen(false)} title="Public Links" maxWidth="520px">
+        <div className="flex flex-col gap-3">
+          <p className="text-sm" style={{ color: "rgba(248,240,230,0.55)" }}>
+            Share these with members — each copies the full URL for whatever domain you're on.
+          </p>
+          {PUBLIC_LINKS.map(({ path, label, description, icon: Icon }) => (
+            <div key={path} className="flex items-center gap-3 p-3 rounded-xl" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)" }}>
+              <div className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0" style={{ background: "rgba(91,45,142,0.15)", color: "#b47fea" }}>
+                <Icon size={16} />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-bold">{label}</p>
+                <p className="text-xs mt-0.5" style={{ color: "rgba(248,240,230,0.45)" }}>{description}</p>
+              </div>
+              <CopyLinkButton path={path} label="Copy" />
+            </div>
+          ))}
+        </div>
+      </Modal>
 
       {/* Never Attended Modal */}
       <Modal open={neverAttendedOpen} onClose={closeNeverAttendedModal} title={`Never Attended — ${neverAttendedMembers.length}`} maxWidth="760px">
