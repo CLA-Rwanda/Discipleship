@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { KeyRound, Eye, EyeOff, ShieldCheck, Skull, AlertTriangle, SlidersHorizontal, Save, Lock, Plus, Trash2, UserCheck, Calendar, ListChecks, ScrollText, RotateCcw, Archive, Search } from "lucide-react";
+import { KeyRound, Eye, EyeOff, ShieldCheck, Skull, AlertTriangle, SlidersHorizontal, Save, Lock, Plus, Trash2, UserCheck, Calendar, ListChecks, ScrollText, RotateCcw, Archive, Search, FileSpreadsheet, Download } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { SlotBadge } from "@/components/ui/Badge";
@@ -15,6 +15,8 @@ import { getAppSettings, updateAppSetting } from "@/actions/settings";
 import { getTimeLocks, getTimeLockEnabled, createTimeLock, updateTimeLock, deleteTimeLock } from "@/actions/time-lock";
 import { getMyRole } from "@/lib/assert-admin";
 import { type TimeLock, DAY_NAMES } from "@/lib/time-lock";
+import { getFullDataExport } from "@/actions/export";
+import { downloadMultiSheetXLSX } from "@/lib/xlsx-export";
 
 interface ClassForDanger { id: string; name: string; slot: string; member_count: number }
 
@@ -93,6 +95,11 @@ export default function SettingsPage() {
   });
   const [tlSaving, setTlSaving]               = useState(false);
   const [tlBusyId, setTlBusyId]               = useState<string | null>(null);
+
+  // Full data export
+  const [exporting, setExporting]     = useState(false);
+  const [exportError, setExportError] = useState("");
+  const [exportDone, setExportDone]   = useState(false);
 
   // Danger zone
   const [dangerStep, setDangerStep]   = useState<0 | 1 | 2>(0);
@@ -243,6 +250,21 @@ export default function SettingsPage() {
     await deleteTimeLock(id);
     setTimeLocks((prev) => prev.filter((l) => l.id !== id));
     setTlBusyId(null);
+  }
+
+  async function handleExportAll() {
+    setExporting(true);
+    setExportError("");
+    setExportDone(false);
+    try {
+      const sheets = await getFullDataExport();
+      downloadMultiSheetXLSX(sheets, `cla-discipleship-full-export-${new Date().toISOString().slice(0, 10)}.xlsx`);
+      setExportDone(true);
+      setTimeout(() => setExportDone(false), 3000);
+    } catch (err: any) {
+      setExportError(err?.message ?? "Export failed. Please try again.");
+    }
+    setExporting(false);
   }
 
   async function openDangerZone() {
@@ -793,6 +815,39 @@ export default function SettingsPage() {
           <Button type="submit" variant="primary" loading={pwLoading} className="w-full mt-1"><KeyRound size={16} /> Update Password</Button>
         </form>
       </div>
+
+      {/* Full Data Export */}
+      {isSuperAdmin && (
+        <div className="rounded-xl overflow-hidden" style={cardStyle}>
+          <div className="px-5 py-4" style={headerBorder}>
+            <h2 className="text-lg font-bold flex items-center gap-2" style={{ fontFamily: "Barlow Condensed, sans-serif" }}>
+              <FileSpreadsheet size={18} style={{ color: "var(--cla-amber)" }} />
+              Export Data
+            </h2>
+            <p className="text-sm mt-0.5" style={{ color: "rgba(248,240,230,0.45)" }}>
+              Downloads one spreadsheet with every record in the system — students, facilitators, classes, attendance (and
+              its Sunday Snapshot / Graduation Progress / Log breakdowns), missions readiness and check-ins, the waitlist,
+              dashboard stats, time locks, app settings, and the admin activity log — each on its own tab. Keep this
+              somewhere safe before using Erase All Data below.
+            </p>
+          </div>
+          <div className="px-5 py-4 flex items-center gap-3 flex-wrap">
+            <button
+              onClick={handleExportAll}
+              disabled={exporting}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg font-bold text-sm transition-all"
+              style={{ fontFamily: "Barlow Condensed, sans-serif", background: exportDone ? "rgba(200,212,0,0.12)" : "linear-gradient(135deg,#E89A10,#F8BA18)", color: exportDone ? "#C8D400" : "#200909", opacity: exporting ? 0.7 : 1 }}
+            >
+              {exporting
+                ? <><span className="spinner" style={{ width: 14, height: 14, borderTopColor: "currentColor", borderColor: "rgba(0,0,0,0.2)" }} /> Preparing export…</>
+                : exportDone
+                ? <><ShieldCheck size={15} /> Downloaded</>
+                : <><Download size={15} /> Export Everything (.xlsx)</>}
+            </button>
+            {exportError && <p className="text-sm" style={{ color: "#ff6b6b" }}>{exportError}</p>}
+          </div>
+        </div>
+      )}
 
       {/* Danger Zone */}
       {isSuperAdmin && (
