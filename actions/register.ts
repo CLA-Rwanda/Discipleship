@@ -376,3 +376,51 @@ export async function sendConfirmationToMember(memberId: string): Promise<{ succ
     return { success: false, error: err.message ?? "Failed to send email." };
   }
 }
+
+export interface MemberConfirmationStatus {
+  id: string;
+  first_name: string;
+  last_name: string;
+  other_name: string | null;
+  phone: string | null;
+  email: string | null;
+  class_name: string | null;
+  slot: string | null;
+  registered_at: string;
+  confirmation_email_sent: boolean;
+  confirmation_email_sent_at: string | null;
+}
+
+export async function getAllMembersConfirmationStatus(): Promise<MemberConfirmationStatus[]> {
+  await assertAdmin();
+  const admin = createAdminClient();
+  const PAGE = 1000;
+  const all: any[] = [];
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await admin
+      .from("members")
+      .select("id, first_name, last_name, other_name, phone, email, registered_at, confirmation_email_sent, confirmation_email_sent_at, classes(name, slot)")
+      .order("registered_at", { ascending: false })
+      .range(from, from + PAGE - 1);
+    if (error || !data || data.length === 0) break;
+    all.push(...data);
+    if (data.length < PAGE) break;
+    from += PAGE;
+  }
+
+  return all.map((m: any) => ({
+    id:                          m.id,
+    first_name:                  m.first_name,
+    last_name:                   m.last_name,
+    other_name:                  m.other_name ?? null,
+    phone:                       m.phone ?? null,
+    email:                       m.email ?? null,
+    class_name:                  m.classes?.name ?? null,
+    slot:                        m.classes?.slot ?? null,
+    registered_at:               m.registered_at,
+    confirmation_email_sent:     m.confirmation_email_sent,
+    confirmation_email_sent_at:  m.confirmation_email_sent_at ?? null,
+  }));
+}

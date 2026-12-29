@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { Search, Download, Trash2, ArrowUpDown, Clock, CheckCircle, XCircle, ChevronRight, AlertTriangle, Edit2, Plus, ChevronDown } from "lucide-react";
+import { Search, Download, Trash2, ArrowUpDown, Clock, CheckCircle, XCircle, ChevronRight, AlertTriangle, Edit2, Plus, ChevronDown, Mail, Send } from "lucide-react";
 import { SlotBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -14,7 +14,10 @@ import {
   updatePendingStatus,
   promotePendingMember,
   clearWaitlist,
+  getAllMembersConfirmationStatus,
+  sendConfirmationToMember,
   type PendingMember,
+  type MemberConfirmationStatus,
 } from "@/actions/register";
 import { downloadXLSX } from "@/lib/xlsx-export";
 import type { Member } from "@/lib/types";
@@ -37,7 +40,8 @@ interface ClassOption {
 const BLANK_EDIT = { first_name: "", last_name: "", other_name: "", phone: "", email: "", preferred_slot: "8am" };
 const BLANK_ADD = { first_name: "", last_name: "", other_name: "", phone: "", email: "", class_id: "" };
 
-type Tab = "members" | "waitlist";
+type Tab = "members" | "waitlist" | "confirmations";
+type ConfirmationFilter = "all" | "sent" | "unsent";
 
 const SLOT_LABELS: Record<string, string> = { "8am": "8 AM", "10am": "10 AM" };
 
@@ -78,6 +82,16 @@ export default function MembersPage() {
   const [promoteSlots, setPromoteSlots]       = useState<Record<string, string>>({});
   const [clearingWaitlist, setClearingWaitlist] = useState(false);
   const [confirmClearWaitlist, setConfirmClearWaitlist] = useState(false);
+
+  // ── Confirmations state ──────────────────────────────────
+  const [confirmations, setConfirmations]           = useState<MemberConfirmationStatus[]>([]);
+  const [confirmationsLoading, setConfirmationsLoading] = useState(true);
+  const [confirmationSearch, setConfirmationSearch] = useState("");
+  const [confirmationFilter, setConfirmationFilter] = useState<ConfirmationFilter>("unsent");
+  const [sendingId, setSendingId]                    = useState<string | null>(null);
+  const [sendingAll, setSendingAll]                  = useState(false);
+  const [sendAllProgress, setSendAllProgress]        = useState<{ done: number; total: number } | null>(null);
+  const [sendErrors, setSendErrors]                  = useState<Record<string, string>>({});
 
   // ── Load members ──────────────────────────────────────────
   const loadMembers = useCallback(async () => {
@@ -131,6 +145,16 @@ export default function MembersPage() {
   }, []);
 
   useEffect(() => { loadPending(); }, [loadPending]);
+
+  // ── Load confirmations ────────────────────────────────────
+  const loadConfirmations = useCallback(async () => {
+    setConfirmationsLoading(true);
+    const rows = await getAllMembersConfirmationStatus();
+    setConfirmations(rows);
+    setConfirmationsLoading(false);
+  }, []);
+
+  useEffect(() => { loadConfirmations(); }, [loadConfirmations]);
 
   // ── Members helpers ───────────────────────────────────────
   const slots = Array.from(new Set(members.map((m) => m.preferred_slot))).sort();
@@ -271,6 +295,52 @@ export default function MembersPage() {
     loadPending();
   }
 
+  // ── Confirmations helpers ─────────────────────────────────
+  const unsentCount = confirmations.filter((m) => !m.confirmation_email_sent).length;
+  const filteredConfirmations = confirmations
+    .filter((m) => {
+      if (confirmationFilter === "sent" && !m.confirmation_email_sent) return false;
+      if (confirmationFilter === "unsent" && m.confirmation_email_sent) return false;
+      const q = confirmationSearch.toLowerCase();
+      if (q === "") return true;
+      const fullName = `${m.first_name} ${m.other_name ?? ""} ${m.last_name}`.toLowerCase();
+      return fullName.includes(q) || (m.phone ?? "").includes(q) || (m.email ?? "").toLowerCase().includes(q);
+    });
+
+  async function handleSendConfirmation(memberId: string) {
+    setSendingId(memberId);
+    setSendErrors((prev) => ({ ...prev, [memberId]: "" }));
+    const result = await sendConfirmationToMember(memberId);
+    setSendingId(null);
+    if (result.success) {
+      setConfirmations((prev) => prev.map((m) =>
+        m.id === memberId ? { ...m, confirmation_email_sent: true, confirmation_email_sent_at: new Date().toISOString() } : m
+      ));
+    } else {
+      setSendErrors((prev) => ({ ...prev, [memberId]: result.error ?? "Failed to send." }));
+    }
+  }
+
+  async function handleSendAllConfirmations() {
+    const targets = filteredConfirmations.filter((m) => !m.confirmation_email_sent && m.email);
+    if (targets.length === 0) return;
+    setSendingAll(true);
+    setSendAllProgress({ done: 0, total: targets.length });
+    for (let i = 0; i < targets.length; i++) {
+      const member = targets[i];
+      const result = await sendConfirmationToMember(member.id);
+      if (result.success) {
+        setConfirmations((prev) => prev.map((m) =>
+          m.id === member.id ? { ...m, confirmation_email_sent: true, confirmation_email_sent_at: new Date().toISOString() } : m
+        ));
+      } else {
+        setSendErrors((prev) => ({ ...prev, [member.id]: result.error ?? "Failed to send." }));
+      }
+      setSendAllProgress({ done: i + 1, total: targets.length });
+    }
+    setSendingAll(false);
+  }
+
   // ── Tab bar ───────────────────────────────────────────────
   const tabStyle = (active: boolean) => ({
     padding: "0.5rem 1.25rem",
@@ -322,6 +392,17 @@ export default function MembersPage() {
               style={{ background: tab === "waitlist" ? "rgba(32,9,9,0.3)" : "rgba(228,148,12,0.2)", color: tab === "waitlist" ? "#200909" : "var(--cla-amber-light)" }}
             >
               {waitingCount}
+            </span>
+          )}
+        </button>
+        <button style={tabStyle(tab === "confirmations")} onClick={() => setTab("confirmations")}>
+          Confirmations
+          {unsentCount > 0 && (
+            <span
+              className="ml-2 px-1.5 py-0.5 rounded-full text-xs font-bold"
+              style={{ background: tab === "confirmations" ? "rgba(32,9,9,0.3)" : "rgba(192,40,40,0.25)", color: tab === "confirmations" ? "#200909" : "#ff6b6b" }}
+            >
+              {unsentCount}
             </span>
           )}
         </button>
@@ -568,6 +649,128 @@ export default function MembersPage() {
               </div>
               <div className="px-4 py-3 text-xs" style={{ borderTop: "1px solid rgba(255,255,255,0.05)", color: "rgba(248,240,230,0.4)" }}>
                 {waitingCount} waiting · {pending.filter((p) => p.status === "promoted").length} promoted · {pending.filter((p) => p.status === "dismissed").length} dismissed
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ── CONFIRMATIONS TAB ───────────────────────────────── */}
+      {tab === "confirmations" && (
+        <>
+          <div className="flex items-start justify-between gap-4 flex-wrap">
+            <div className="flex items-center gap-3 p-4 rounded-xl text-sm flex-1" style={{ background: "rgba(228,148,12,0.07)", border: "1px solid rgba(228,148,12,0.2)" }}>
+              <Mail size={15} style={{ color: "var(--cla-amber)", flexShrink: 0 }} />
+              <span style={{ color: "rgba(248,240,230,0.65)" }}>
+                Confirmation emails are sent automatically on registration. Use this to see who hasn't received one yet and send or resend manually.
+              </span>
+            </div>
+            {unsentCount > 0 && (
+              <button
+                onClick={handleSendAllConfirmations}
+                disabled={sendingAll || filteredConfirmations.filter((m) => !m.confirmation_email_sent && m.email).length === 0}
+                className="shrink-0 inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-bold transition-all"
+                style={{ fontFamily: "Barlow Condensed, sans-serif", background: "linear-gradient(135deg, #E89A10, #F8BA18)", color: "#200909", opacity: sendingAll ? 0.7 : 1 }}
+              >
+                <Send size={14} />
+                {sendingAll && sendAllProgress ? `Sending ${sendAllProgress.done}/${sendAllProgress.total}…` : "Send All Unsent"}
+              </button>
+            )}
+          </div>
+
+          <div className="flex gap-3 flex-wrap">
+            <div className="relative w-full sm:flex-1 sm:min-w-[200px]">
+              <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "rgba(248,240,230,0.35)" }} />
+              <input type="text" placeholder="Search by name, phone, or email…" value={confirmationSearch} onChange={(e) => setConfirmationSearch(e.target.value)} className="cla-input pl-9 text-sm" />
+            </div>
+            {([{ key: "unsent", label: "Not Sent" }, { key: "sent", label: "Sent" }, { key: "all", label: "All" }] as const).map(({ key, label }) => (
+              <button key={key} onClick={() => setConfirmationFilter(key)} className="px-3 py-2 rounded-full text-sm font-bold transition-all"
+                style={{ minHeight: 44, fontFamily: "Barlow Condensed, sans-serif", background: confirmationFilter === key ? "linear-gradient(135deg, #E89A10, #F8BA18)" : "rgba(255,255,255,0.05)", color: confirmationFilter === key ? "#200909" : "rgba(248,240,230,0.6)", border: confirmationFilter === key ? "none" : "1px solid rgba(228,148,12,0.2)" }}>
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {confirmationsLoading ? (
+            <div className="flex items-center justify-center h-48">
+              <div className="spinner" style={{ width: 28, height: 28, borderTopColor: "var(--cla-amber)", borderColor: "rgba(228,148,12,0.2)" }} />
+            </div>
+          ) : filteredConfirmations.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-3 py-20" style={{ color: "rgba(248,240,230,0.3)" }}>
+              <CheckCircle size={36} style={{ color: "rgba(200,212,0,0.4)" }} />
+              <p className="text-sm">{confirmationFilter === "unsent" ? "Everyone has received a confirmation email." : "No members found."}</p>
+            </div>
+          ) : (
+            <div className="rounded-xl overflow-hidden" style={{ background: "var(--cla-bg-card)", border: "1px solid rgba(228,148,12,0.15)" }}>
+              <div className="overflow-x-auto">
+                <table className="cla-table" style={{ minWidth: "760px" }}>
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Phone</th>
+                      <th>Email</th>
+                      <th>Class</th>
+                      <th>Registered</th>
+                      <th>Status</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredConfirmations.map((m) => {
+                      const hasEmail = !!m.email;
+                      const error = sendErrors[m.id];
+                      return (
+                        <tr key={m.id}>
+                          <td className="font-semibold">
+                            {m.first_name} {m.last_name}
+                            {m.other_name && <span className="ml-1.5 font-normal text-xs" style={{ color: "rgba(248,240,230,0.45)" }}>({m.other_name})</span>}
+                          </td>
+                          <td style={{ color: "rgba(248,240,230,0.7)" }}>{m.phone ?? "—"}</td>
+                          <td style={{ color: "rgba(248,240,230,0.55)" }}>{m.email ?? <span style={{ color: "rgba(248,240,230,0.25)" }}>No email on file</span>}</td>
+                          <td style={{ color: "rgba(248,240,230,0.7)" }}>
+                            {m.class_name ?? <span style={{ color: "rgba(248,240,230,0.3)" }}>Unassigned</span>}
+                            {m.slot && <span className="ml-1.5 text-xs" style={{ color: "rgba(248,240,230,0.4)" }}>({SLOT_LABELS[m.slot] ?? m.slot})</span>}
+                          </td>
+                          <td className="text-sm" style={{ color: "rgba(248,240,230,0.5)" }}>
+                            {new Date(m.registered_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
+                          </td>
+                          <td>
+                            {m.confirmation_email_sent ? (
+                              <div>
+                                <span className="badge badge-green">Sent</span>
+                                {m.confirmation_email_sent_at && (
+                                  <div className="text-xs mt-0.5" style={{ color: "rgba(248,240,230,0.35)" }}>
+                                    {new Date(m.confirmation_email_sent_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="badge badge-amber">Not Sent</span>
+                            )}
+                          </td>
+                          <td>
+                            {error && <div className="text-xs mb-1.5 flex items-center gap-1" style={{ color: "#ff6b6b" }}><XCircle size={12} />{error}</div>}
+                            {!hasEmail ? (
+                              <span className="text-xs" style={{ color: "rgba(248,240,230,0.3)" }}>No email</span>
+                            ) : (
+                              <button
+                                onClick={() => handleSendConfirmation(m.id)}
+                                disabled={sendingId === m.id || sendingAll}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-all"
+                                style={{ background: m.confirmation_email_sent ? "rgba(255,255,255,0.06)" : "linear-gradient(135deg,#E89A10,#F8BA18)", color: m.confirmation_email_sent ? "rgba(248,240,230,0.6)" : "#200909", border: m.confirmation_email_sent ? "1px solid rgba(228,148,12,0.2)" : "none", opacity: sendingId === m.id ? 0.6 : 1 }}
+                              >
+                                {sendingId === m.id ? "…" : m.confirmation_email_sent ? "Resend" : "Send"}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div className="px-4 py-3 text-xs" style={{ borderTop: "1px solid rgba(255,255,255,0.05)", color: "rgba(248,240,230,0.4)" }}>
+                Showing {filteredConfirmations.length} of {confirmations.length} members · {unsentCount} not sent
               </div>
             </div>
           )}
