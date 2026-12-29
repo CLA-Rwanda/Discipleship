@@ -388,6 +388,9 @@ export default function SettingsPage() {
     if (entry.action === "erase_all_data") {
       return `Erased all data — ${d?.members_deleted ?? 0} members, ${d?.attendance_deleted ?? 0} attendance records deleted`;
     }
+    if (entry.action === "rebalance_classes") {
+      return d?.note ?? `Rebalanced classes — ${d?.members_moved ?? 0} member${d?.members_moved === 1 ? "" : "s"} moved`;
+    }
     return entry.action;
   }
 

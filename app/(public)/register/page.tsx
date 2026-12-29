@@ -35,6 +35,7 @@ export default function RegisterPage() {
     phone: "", email: "", preferred_slot: "",
   });
   const [nameConflict, setNameConflict] = useState(false);
+  const [noEmail, setNoEmail]           = useState(false);
   const [consent, setConsent]           = useState(false);
   const [errors, setErrors]             = useState<Record<string, string>>({});
   const [serverError, setServerError]   = useState("");
@@ -79,6 +80,7 @@ export default function RegisterPage() {
     if (!form.first_name.trim())  e.first_name     = "First name is required";
     if (!form.last_name.trim())   e.last_name      = "Last name is required";
     if (!form.phone.trim())       e.phone          = "Phone number is required";
+    if (!noEmail && !form.email.trim()) e.email    = "Email is required, or check \"I don't have an email\" below";
     if (!form.preferred_slot)     e.preferred_slot = "Please select a service time";
     if (!consent)                 e.consent        = "You must agree to continue";
     if (nameConflict && !form.other_name.trim())
@@ -167,6 +169,7 @@ export default function RegisterPage() {
     setStep("form");
     setForm({ first_name: "", last_name: "", other_name: "", phone: "", email: "", preferred_slot: "" });
     setNameConflict(false);
+    setNoEmail(false);
     setConsent(false);
     setSuccessData(null);
     setDupResult(null);
@@ -239,7 +242,7 @@ export default function RegisterPage() {
             <Input label="Phone Number" placeholder="e.g. 0812 345 6789" type="tel"
               value={wlForm.phone} onChange={(e) => setWlForm((f) => ({ ...f, phone: e.target.value }))}
               error={wlErrors.phone} required />
-            <Input label="Email (Optional)" placeholder="e.g. you@example.com" type="email"
+            <Input label="Email" placeholder="e.g. you@example.com" type="email"
               value={wlForm.email} onChange={(e) => setWlForm((f) => ({ ...f, email: e.target.value }))} />
 
             <Button type="submit" variant="primary" loading={wlLoading} className="w-full mt-1">
@@ -433,8 +436,40 @@ export default function RegisterPage() {
               )}
             </div>
 
-            <Input label="Email (Optional)" placeholder="e.g. you@example.com" type="email"
-              value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} />
+            <div className="flex flex-col gap-1.5">
+              <Input
+                label="Email"
+                placeholder="e.g. you@example.com"
+                type="email"
+                value={form.email}
+                onChange={(e) => { setForm((f) => ({ ...f, email: e.target.value })); setErrors((ev) => ({ ...ev, email: "" })); }}
+                error={errors.email}
+                disabled={noEmail}
+                hint={!noEmail ? "We'll send your class confirmation and details to this address." : undefined}
+              />
+              <label className="flex items-center gap-2.5 cursor-pointer select-none mt-0.5">
+                <div className="relative shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={noEmail}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setNoEmail(checked);
+                      setErrors((ev) => ({ ...ev, email: "" }));
+                      if (checked) setForm((f) => ({ ...f, email: "" }));
+                    }}
+                    className="sr-only"
+                  />
+                  <div
+                    className="w-4 h-4 rounded flex items-center justify-center transition-all"
+                    style={{ background: noEmail ? "var(--cla-amber)" : "rgba(255,255,255,0.07)", border: `1.5px solid ${noEmail ? "var(--cla-amber)" : "rgba(228,148,12,0.4)"}` }}
+                  >
+                    {noEmail && <svg width="9" height="7" viewBox="0 0 11 8" fill="none"><path d="M1 4L4 7L10 1" stroke="#200909" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>}
+                  </div>
+                </div>
+                <span className="text-xs" style={{ color: "rgba(248,240,230,0.5)" }}>I don't have an email</span>
+              </label>
+            </div>
           </div>
 
           <div className="cla-card p-5 flex flex-col gap-4">
