@@ -62,10 +62,11 @@ function studentsSheet(members: any[]): ExportSheet {
   return {
     name: "Students",
     rows: [
-      ["First Name", "Middle Name", "Last Name", "Phone", "Email", "Preferred Slot", "Class", "Class Slot", "Facilitator", "Registered At"],
+      ["First Name", "Middle Name", "Last Name", "Phone", "Email", "Preferred Slot", "Class", "Class Slot", "Facilitator", "Confirmation Email Sent", "Registered At"],
       ...members.map((m) => [
         m.first_name, m.other_name ?? "", m.last_name, m.phone ?? "", m.email ?? "",
         m.preferred_slot ?? "", m.classes?.name ?? "", m.classes?.slot ?? "", m.classes?.facilitators?.full_name ?? "",
+        m.confirmation_email_sent ? "Yes" : "No",
         new Date(m.registered_at).toLocaleString("en-GB"),
       ]),
     ],
@@ -186,7 +187,7 @@ export async function getFullDataExport(): Promise<ExportSheet[]> {
     { count: totalMembers },
     { count: attendanceThisWeek },
   ] = await Promise.all([
-    fetchAllRows(admin, "members", "id, first_name, last_name, other_name, phone, email, preferred_slot, registered_at, class_id, classes(name, slot, facilitators(full_name))", "registered_at"),
+    fetchAllRows(admin, "members", "id, first_name, last_name, other_name, phone, email, preferred_slot, registered_at, class_id, confirmation_email_sent, classes(name, slot, facilitators(full_name))", "registered_at"),
     fetchAllRows(admin, "facilitators", "id, full_name, email, phone, created_at, classes(name, slot)", "full_name"),
     admin.from("classes").select("id, name, slot, capacity_min, capacity_max, is_active, facilitators(full_name), members(count)").then((r) => r.data ?? []),
     admin.from("classes").select("id, name, slot, facilitators(full_name), members(id, first_name, last_name, other_name)").eq("is_active", true).then((r) => r.data ?? []),

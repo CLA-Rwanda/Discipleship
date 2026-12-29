@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { Users, BookOpen, ClipboardList, AlertTriangle, CheckCircle2, ChevronDown, Search, Download, Trash2, Trophy, TrendingDown, Link2, UserPlus, CalendarCheck, Plane } from "lucide-react";
+import { Users, BookOpen, ClipboardList, AlertTriangle, CheckCircle2, ChevronDown, Search, Download, Trash2, Trophy, TrendingDown, Link2, UserPlus, CalendarCheck, Plane, MailWarning, Send, Check } from "lucide-react";
 import {
   LineChart, Line, BarChart, Bar, PieChart, Pie, Cell,
   XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend,
@@ -15,6 +15,7 @@ import { createClient } from "@/lib/supabase";
 import { downloadXLSX } from "@/lib/xlsx-export";
 import { bulkDeleteMembers } from "@/actions/admin";
 import { getAllAttendanceMemberIds } from "@/actions/attendance";
+import { getMembersPendingConfirmation, sendConfirmationToMember, type PendingConfirmationMember } from "@/actions/register";
 
 const PUBLIC_LINKS = [
   { path: "/register",            label: "Registration Form", description: "New members sign up and get assigned a class",        icon: UserPlus },
@@ -150,6 +151,15 @@ export default function DashboardPage() {
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [bulkDeleteError, setBulkDeleteError] = useState("");
 
+  const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmationMember[]>([]);
+  const [confirmationOpen, setConfirmationOpen] = useState(false);
+  const [confirmationSearch, setConfirmationSearch] = useState("");
+  const [sendingId, setSendingId] = useState<string | null>(null);
+  const [sentIds, setSentIds] = useState<Set<string>>(new Set());
+  const [sendErrors, setSendErrors] = useState<Record<string, string>>({});
+  const [sendingAll, setSendingAll] = useState(false);
+  const [sendAllProgress, setSendAllProgress] = useState<{ done: number; total: number } | null>(null);
+
   useEffect(() => {
     async function fetchStats() {
       const supabase = createClient();
@@ -165,6 +175,7 @@ export default function DashboardPage() {
         membersWithAttendance,
         { data: settingsRaw },
         { data: allMembersRaw },
+        pendingConfirmationRaw,
       ] = await Promise.all([
         supabase.from("members").select("*", { count: "exact", head: true }),
         supabase.from("attendance").select("*", { count: "exact", head: true }).gte("attended_at", weekAgo.toISOString()),
@@ -174,7 +185,10 @@ export default function DashboardPage() {
         getAllAttendanceMemberIds(),
         supabase.from("app_settings").select("key,value"),
         supabase.from("members").select("id, first_name, last_name, other_name, phone, email, preferred_slot, registered_at, classes(name)"),
+        getMembersPendingConfirmation(),
       ]);
+
+      setPendingConfirmation(pendingConfirmationRaw);
 
       const settingsMap: Record<string, string> = {};
       for (const row of settingsRaw ?? []) settingsMap[(row as any).key] = (row as any).value;
@@ -346,6 +360,51 @@ export default function DashboardPage() {
     }
   }
 
+  const filteredPendingConfirmation = pendingConfirmation.filter((m) => {
+    const q = confirmationSearch.toLowerCase();
+    if (q === "") return true;
+    const full = `${m.first_name} ${m.other_name ?? ""} ${m.last_name}`.toLowerCase();
+    return full.includes(q) || (m.phone ?? "").includes(q) || (m.email ?? "").toLowerCase().includes(q);
+  });
+
+  function closeConfirmationModal() {
+    setConfirmationOpen(false);
+    setConfirmationSearch("");
+    setSendErrors({});
+  }
+
+  async function handleSendConfirmation(memberId: string) {
+    setSendingId(memberId);
+    setSendErrors((prev) => ({ ...prev, [memberId]: "" }));
+    const result = await sendConfirmationToMember(memberId);
+    setSendingId(null);
+    if (result.success) {
+      setSentIds((prev) => new Set(prev).add(memberId));
+      setPendingConfirmation((prev) => prev.filter((m) => m.id !== memberId));
+    } else {
+      setSendErrors((prev) => ({ ...prev, [memberId]: result.error ?? "Failed to send." }));
+    }
+  }
+
+  async function handleSendAllConfirmations() {
+    const targets = filteredPendingConfirmation.filter((m) => m.email);
+    if (targets.length === 0) return;
+    setSendingAll(true);
+    setSendAllProgress({ done: 0, total: targets.length });
+    for (let i = 0; i < targets.length; i++) {
+      const member = targets[i];
+      const result = await sendConfirmationToMember(member.id);
+      if (result.success) {
+        setSentIds((prev) => new Set(prev).add(member.id));
+        setPendingConfirmation((prev) => prev.filter((m) => m.id !== member.id));
+      } else {
+        setSendErrors((prev) => ({ ...prev, [member.id]: result.error ?? "Failed to send." }));
+      }
+      setSendAllProgress({ done: i + 1, total: targets.length });
+    }
+    setSendingAll(false);
+  }
+
   return (
     <div className="flex flex-col gap-6 animate-fade-in">
       <div className="flex items-start justify-between gap-4 flex-wrap">
@@ -362,9 +421,10 @@ export default function DashboardPage() {
         </button>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <StatCard label="Total Members" value={s.totalMembers} sub="registered" accent="amber" icon={<Users size={20} style={{ color: "var(--cla-amber)" }} />} />
         <StatCard label="Never Attended" value={neverAttendedMembers.length} sub="need follow-up — click to view" accent="red" icon={<ClipboardList size={20} style={{ color: "#ff6b6b" }} />} onClick={() => setNeverAttendedOpen(true)} />
+        <StatCard label="No Confirmation Email" value={pendingConfirmation.length} sub="click to send manually" accent="red" icon={<MailWarning size={20} style={{ color: "#ff6b6b" }} />} onClick={() => setConfirmationOpen(true)} />
         <StatCard label="Classes Full" value={s.classesAtCapacity} sub={`of ${s.totalClasses} classes`} accent="amber" icon={<AlertTriangle size={20} style={{ color: "var(--cla-amber)" }} />} />
         <StatCard label="Open Classes" value={s.classesWithOpenSpots} sub="accepting members" accent="purple" icon={<CheckCircle2 size={20} style={{ color: "#b47fea" }} />} />
       </div>
@@ -523,6 +583,78 @@ export default function DashboardPage() {
               <CopyLinkButton path={path} label="Copy" />
             </div>
           ))}
+        </div>
+      </Modal>
+
+      {/* Pending Confirmation Email Modal */}
+      <Modal open={confirmationOpen} onClose={closeConfirmationModal} title={`No Confirmation Email — ${pendingConfirmation.length}`} maxWidth="760px">
+        <div className="flex flex-col gap-4">
+          <p className="text-sm" style={{ color: "rgba(248,240,230,0.55)" }}>
+            These members registered but never received (or haven't yet received) their confirmation email — either it failed to send, or they registered before this feature existed. Send individually, or send to everyone below who has an email on file.
+          </p>
+
+          <div className="flex items-center gap-3 flex-wrap">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "rgba(248,240,230,0.4)" }} />
+              <input
+                type="search"
+                value={confirmationSearch}
+                onChange={(e) => setConfirmationSearch(e.target.value)}
+                placeholder="Search name, phone, or email…"
+                className="cla-input w-full pl-9 text-sm"
+              />
+            </div>
+            <button
+              onClick={handleSendAllConfirmations}
+              disabled={sendingAll || filteredPendingConfirmation.filter((m) => m.email).length === 0}
+              className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-bold shrink-0 transition-all"
+              style={{ fontFamily: "Barlow Condensed, sans-serif", background: "rgba(200,212,0,0.12)", color: "#C8D400", border: "1px solid rgba(200,212,0,0.3)", opacity: sendingAll ? 0.7 : 1 }}
+            >
+              <Send size={13} />
+              {sendingAll && sendAllProgress ? `Sending ${sendAllProgress.done}/${sendAllProgress.total}…` : "Send All (with email)"}
+            </button>
+          </div>
+
+          {filteredPendingConfirmation.length === 0 ? (
+            <p className="text-sm text-center py-8" style={{ color: "rgba(248,240,230,0.3)" }}>
+              {confirmationSearch ? "No results match this search." : "Everyone has received their confirmation email. 🎉"}
+            </p>
+          ) : (
+            <div className="flex flex-col gap-2 max-h-96 overflow-y-auto pr-1">
+              {filteredPendingConfirmation.map((m) => {
+                const fullName = m.other_name ? `${m.first_name} ${m.other_name} ${m.last_name}` : `${m.first_name} ${m.last_name}`;
+                const isSending = sendingId === m.id;
+                const justSent = sentIds.has(m.id);
+                return (
+                  <div key={m.id} className="flex items-center gap-3 px-3 py-2.5 rounded-lg" style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)" }}>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-semibold truncate">{fullName}</p>
+                      <p className="text-xs mt-0.5 truncate" style={{ color: "rgba(248,240,230,0.45)" }}>
+                        {m.class_name ? `${m.class_name} · ` : ""}{m.email ?? "No email on file"}
+                      </p>
+                      {sendErrors[m.id] && <p className="text-xs mt-0.5" style={{ color: "#ff6b6b" }}>{sendErrors[m.id]}</p>}
+                    </div>
+                    <button
+                      onClick={() => handleSendConfirmation(m.id)}
+                      disabled={!m.email || isSending || sendingAll}
+                      className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg font-bold shrink-0 transition-all"
+                      style={{
+                        background: justSent ? "rgba(200,212,0,0.12)" : "rgba(228,148,12,0.12)",
+                        color: justSent ? "#C8D400" : !m.email ? "rgba(248,240,230,0.3)" : "var(--cla-amber)",
+                        border: `1px solid ${justSent ? "rgba(200,212,0,0.3)" : "rgba(228,148,12,0.3)"}`,
+                        cursor: !m.email ? "not-allowed" : "pointer",
+                      }}
+                      title={!m.email ? "No email on file" : undefined}
+                    >
+                      {isSending ? <span className="spinner" style={{ width: 11, height: 11, borderWidth: 1.5, borderTopColor: "currentColor", borderColor: "rgba(0,0,0,0.15)" }} />
+                        : justSent ? <Check size={12} /> : <Send size={12} />}
+                      {isSending ? "Sending…" : justSent ? "Sent" : "Send"}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </Modal>
 
